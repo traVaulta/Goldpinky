@@ -37,6 +37,10 @@ Sample playground application that helps Goldpinky manage his gold refinery in S
 
 - [Micronaut AOT documentation](https://micronaut-projects.github.io/micronaut-aot/latest/guide/)
 
+## License
+
+- [GNU AGPL Version 3](./LICENSE)
+
 ## Author
 
-- [Matija Čvrk](https://hr.linkedin.com/in/matija-%C4%8Dvrk-1388b3101/)
+- [Matija Čvrk](https://www.linkedin.com/in/matijacvrk)
