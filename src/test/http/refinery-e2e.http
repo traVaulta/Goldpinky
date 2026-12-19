@@ -1,0 +1,101 @@
+@baseUrl = http://localhost:8080/api/v1
+
+### 1. Prijem sirovine (Doré poluga 12.51 kg)
+POST {{baseUrl}}/lots
+Content-Type: application/json
+
+{
+  "supplierId": "SUP-9042",
+  "materialType": "DORE_BAR",
+  "grossWeightGrams": "12540.5000",
+  "netWeightGrams": "12510.2500",
+  "scaleDeviceId": "SCALE-INTAKE-02"
+}
+
+> {%
+    client.global.set("lotId", response.body.lotId);
+%}
+
+### 2. Pregled svih zaprimljenih lotova
+GET {{baseUrl}}/lots?status=RECEIVED
+
+### 3. Unos laboratorijske analize (Fire Assay -> 85.0% Au = 10633.7125 g čistog zlata)
+# Automatski knjiži u ledger: EXTERNAL_SUPPLIER (-10633.7125) -> INTAKE_VAULT (+10633.7125)
+POST {{baseUrl}}/lots/{{lotId}}/assays
+Content-Type: application/json
+
+{
+  "method": "FIRE_ASSAY",
+  "auFineness": "850.000",
+  "agFineness": "110.500",
+  "assayerId": "USR-CHEM-04"
+}
+
+### 4. Pokretanje šarže rafinacije u reaktoru (Aqua Regia)
+# Automatski prebacuje zlato: INTAKE_VAULT -> WORK_IN_PROGRESS
+POST {{baseUrl}}/batches
+Content-Type: application/json
+
+{
+  "reactorId": "REACTOR-AR-01",
+  "method": "AQUA_REGIA",
+  "inputLotIds": [
+    "{{lotId}}"
+  ],
+  "targetFineness": "999.900"
+}
+
+> {%
+    client.global.set("batchId", response.body.batchId);
+%}
+
+### 5. Bilježenje dodavanja kemikalija tijekom procesa (Natrijev metabisulfit za taloženje)
+POST {{baseUrl}}/batches/{{batchId}}/events
+Content-Type: application/json
+
+{
+  "eventType": "REAGENT_ADDED",
+  "reagentName": "SODIUM_METABISULFITE",
+  "quantity": "4.5000",
+  "unit": "KG",
+  "notes": "Taloženje zlatnog praha završeno, otopina bistra",
+  "operatorId": "OP-102"
+}
+
+### 6. Slanje telemetrije senzora (drugo očitanje namjerno prelazi prag od 1250°C i pali WARN log)
+POST {{baseUrl}}/reactors/REACTOR-AR-01/telemetry
+Content-Type: application/json
+
+[
+  {
+    "metricType": "SCRUBBER_PH",
+    "value": "8.2000",
+    "unit": "PH",
+    "timestamp": "2026-12-19T18:10:00Z"
+  },
+  {
+    "metricType": "FURNACE_TEMP_C",
+    "value": "1265.5000",
+    "unit": "CELSIUS",
+    "timestamp": "2026-12-19T18:10:05Z"
+  }
+]
+
+### 7. Završetak šarže, lijevanje poluge (999.920 finoća) i obračun masene bilance
+POST {{baseUrl}}/batches/{{batchId}}/complete
+Content-Type: application/json
+
+{
+  "castBars": [
+    {
+      "serialNumber": "AU-2026-00891",
+      "grossWeightGrams": "10628.1000",
+      "finalAuFineness": "999.920"
+    }
+  ],
+  "slagRecoveryEstimateGrams": "5.2000",
+  "supervisorApprovalToken": "SUP-APPROVAL-TOKEN-99"
+}
+
+### 8. Izvještaj masene bilance cijelog pogona (Double-Entry Ledger provjera)
+GET {{baseUrl}}/ledger/mass-balance?from=2026-01-01T00:00:00Z&to=2026-12-31T23:59:59Z

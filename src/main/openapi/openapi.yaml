@@ -1,0 +1,533 @@
+openapi: 3.0.3
+info:
+  title: Goldpinky Gold Refinery MES & Mass-Balance API
+  version: 1.0.0
+  description: >
+    Single-service API for monitoring precious metal refining workflows, 
+    laboratory assays, real-time reactor telemetry, and double-entry gold mass accounting.
+servers:
+  - url: https://refinery.internal
+    description: Plant Production Server
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Intake Lots
+    description: Incoming doré, scrap, and e-waste registration
+  - name: Assays (LIMS)
+    description: Fire assay, XRF, and ICP-OES purity verification
+  - name: Refining Batches
+    description: Execution of Miller, Wohlwill, and Aqua Regia runs
+  - name: Telemetry
+    description: Real-time furnace, scrubber, and rectifier sensor metrics
+  - name: Bullion & Ledger
+    description: Final bar casting and double-entry gold mass reconciliation
+
+paths:
+  /lots:
+    post:
+      tags: [Intake Lots]
+      summary: Register an incoming gold lot
+      operationId: createIntakeLot
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLotRequest'
+      responses:
+        '201':
+          description: Lot registered and weighed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefiningLot'
+    get:
+      tags: [Intake Lots]
+      summary: List refining lots by status
+      operationId: listLots
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/LotStatus'
+      responses:
+        '200':
+          description: Paginated list of lots
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RefiningLot'
+
+  /lots/{lotId}/assays:
+    post:
+      tags: [Assays (LIMS)]
+      summary: Record a laboratory assay result for a lot
+      operationId: recordAssay
+      parameters:
+        - $ref: '#/components/parameters/LotId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAssayRequest'
+      responses:
+        '201':
+          description: Assay recorded and theoretical fine gold calculated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssayResult'
+
+  /batches:
+    post:
+      tags: [Refining Batches]
+      summary: Start a new refining batch in a reactor/cell
+      operationId: createBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBatchRequest'
+      responses:
+        '201':
+          description: Batch initialized and input gold debited from intake vault
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessBatch'
+
+  /batches/{batchId}/events:
+    post:
+      tags: [Refining Batches]
+      summary: Log a chemical addition, state transition, or operator checkpoint
+      operationId: addBatchEvent
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchEventRequest'
+      responses:
+        '200':
+          description: Batch state updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProcessBatch'
+
+  /batches/{batchId}/complete:
+    post:
+      tags: [Refining Batches]
+      summary: Complete batch, cast bullion bars, and reconcile mass balance
+      operationId: completeBatch
+      parameters:
+        - $ref: '#/components/parameters/BatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompleteBatchRequest'
+      responses:
+        '200':
+          description: Batch closed, bullion serialized, and variance calculated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MassReconciliationSummary'
+
+  /reactors/{reactorId}/telemetry:
+    post:
+      tags: [Telemetry]
+      summary: Ingest sensor readings (temperature, scrubber pH, rectifier amps)
+      operationId: ingestTelemetry
+      parameters:
+        - name: reactorId
+          in: path
+          required: true
+          schema:
+            type: string
+            example: REACTOR-AR-01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/TelemetryReading'
+      responses:
+        '202':
+          description: Telemetry accepted (triggers alerts if thresholds breached)
+
+  /ledger/mass-balance:
+    get:
+      tags: [Bullion & Ledger]
+      summary: Retrieve double-entry fine gold (Au) balance across all refinery stations
+      operationId: getMassBalance
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Plant-wide gold accounting report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlantMassBalanceReport'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    LotId:
+      name: lotId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    BatchId:
+      name: batchId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  schemas:
+    LotStatus:
+      type: string
+      enum: [RECEIVED, MELTED_SAMPLED, ASSAYED, IN_REFINING, CLOSED]
+
+    RefiningMethod:
+      type: string
+      enum: [MILLER_CHLORINATION, WOHLWILL_ELECTROLYTIC, AQUA_REGIA]
+
+    CreateLotRequest:
+      type: object
+      required: [supplierId, materialType, grossWeightGrams, netWeightGrams]
+      properties:
+        supplierId:
+          type: string
+          example: SUP-9042
+        materialType:
+          type: string
+          enum: [DORE_BAR, JEWELRY_SCRAP, E_WASTE, SWEEPS_RESIDUE]
+        grossWeightGrams:
+          type: string
+          format: decimal
+          example: "12540.5000"
+        netWeightGrams:
+          type: string
+          format: decimal
+          description: Weight after stone/moisture removal
+          example: "12510.2500"
+        scaleDeviceId:
+          type: string
+          example: SCALE-INTAKE-02
+
+    RefiningLot:
+      allOf:
+        - $ref: '#/components/schemas/CreateLotRequest'
+        - type: object
+          properties:
+            lotId:
+              type: string
+              format: uuid
+            status:
+              $ref: '#/components/schemas/LotStatus'
+            theoreticalFineAuGrams:
+              type: string
+              format: decimal
+              nullable: true
+              example: "10633.7125"
+            createdAt:
+              type: string
+              format: date-time
+
+    CreateAssayRequest:
+      type: object
+      required: [method, auFineness, agFineness, assayerId]
+      properties:
+        method:
+          type: string
+          enum: [FIRE_ASSAY, XRF, ICP_OES]
+        auFineness:
+          type: string
+          format: decimal
+          description: Parts per thousand (e.g., 850.000 = 85.0%)
+          example: "850.000"
+        agFineness:
+          type: string
+          format: decimal
+          example: "110.500"
+        assayerId:
+          type: string
+          example: USR-CHEM-04
+
+    AssayResult:
+      allOf:
+        - $ref: '#/components/schemas/CreateAssayRequest'
+        - type: object
+          properties:
+            assayId:
+              type: string
+              format: uuid
+            lotId:
+              type: string
+              format: uuid
+            calculatedFineAuGrams:
+              type: string
+              format: decimal
+              example: "10633.7125"
+            recordedAt:
+              type: string
+              format: date-time
+
+    CreateBatchRequest:
+      type: object
+      required: [reactorId, method, inputLotIds, targetFineness]
+      properties:
+        reactorId:
+          type: string
+          example: REACTOR-AR-01
+        method:
+          $ref: '#/components/schemas/RefiningMethod'
+        inputLotIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            format: uuid
+        targetFineness:
+          type: string
+          format: decimal
+          example: "999.900"
+
+    ProcessBatch:
+      type: object
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        reactorId:
+          type: string
+        method:
+          $ref: '#/components/schemas/RefiningMethod'
+        status:
+          type: string
+          enum: [RUNNING, DISSOLVING, PRECIPITATING, CASTING, COMPLETED, HALTED_ALARM]
+        inputFineAuGrams:
+          type: string
+          format: decimal
+          example: "10633.7125"
+        startedAt:
+          type: string
+          format: date-time
+
+    BatchEventRequest:
+      type: object
+      required: [eventType, operatorId]
+      properties:
+        eventType:
+          type: string
+          enum: [REAGENT_ADDED, STAGE_CHANGED, SAMPLE_TAKEN, EMERGENCY_HOLD]
+        reagentName:
+          type: string
+          example: SODIUM_METABISULFITE
+        quantity:
+          type: string
+          format: decimal
+          example: "4.50"
+        unit:
+          type: string
+          example: KG
+        notes:
+          type: string
+        operatorId:
+          type: string
+
+    CompleteBatchRequest:
+      type: object
+      required:
+        - castBars
+        - slagRecoveryEstimateGrams
+        - supervisorApprovalToken
+      properties:
+        castBars:
+          type: array
+          minItems: 1
+          description: List of serialized refined gold bars, coins, or granules cast from this batch
+          items:
+            type: object
+            required:
+              - serialNumber
+              - grossWeightGrams
+              - finalAuFineness
+            properties:
+              serialNumber:
+                type: string
+                description: Unique bar stamp/serial identifier
+                example: "AU-2026-00891"
+              grossWeightGrams:
+                type: string
+                format: decimal
+                description: Physical weight of the cast bar in grams (mapped to BigDecimal)
+                example: "10628.1000"
+              finalAuFineness:
+                type: string
+                format: decimal
+                description: Verified purity in parts per thousand (e.g., 999.920 = 99.992%)
+                example: "999.920"
+        slagRecoveryEstimateGrams:
+          type: string
+          format: decimal
+          description: Estimated fine gold trapped in slag, crucibles, or spent acid routed to secondary recovery
+          example: "5.2000"
+        supervisorApprovalToken:
+          type: string
+          description: Secondary authorization token required to close the batch and approve mass-balance variance
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+
+    MassReconciliationSummary:
+      type: object
+      required:
+        - batchId
+        - inputFineAuGrams
+        - outputBullionFineAuGrams
+        - secondaryRecoveryAuGrams
+        - unaccountedVarianceGrams
+        - variancePercentage
+        - withinTolerance
+      properties:
+        batchId:
+          type: string
+          format: uuid
+          description: Unique identifier of the completed refining batch
+          example: "7f9c24e8-6b1a-4d32-9e8f-1c4a5b7d8e90"
+        inputFineAuGrams:
+          type: string
+          format: decimal
+          description: Total theoretical pure gold (Au) charged into the batch from intake lots
+          example: "10633.7125"
+        outputBullionFineAuGrams:
+          type: string
+          format: decimal
+          description: Total verified pure gold (Au) recovered in cast bullion bars
+          example: "10627.2498"
+        secondaryRecoveryAuGrams:
+          type: string
+          format: decimal
+          description: Estimated pure gold (Au) captured in slag, filter cakes, or spent electrolytes
+          example: "5.2000"
+        unaccountedVarianceGrams:
+          type: string
+          format: decimal
+          description: Net difference (Output + Secondary Recovery - Input); negative indicates unrecovered loss
+          example: "-1.2627"
+        variancePercentage:
+          type: string
+          format: decimal
+          description: Unaccounted variance expressed as a percentage of input fine gold
+          example: "-0.0119"
+        withinTolerance:
+          type: boolean
+          description: True if absolute variancePercentage is within the refinery's configured threshold (e.g., <= 0.05%)
+          example: true
+
+    TelemetryReading:
+      type: object
+      required:
+        - metricType
+        - value
+        - unit
+        - timestamp
+      properties:
+        metricType:
+          type: string
+          enum:
+            - FURNACE_TEMP_C
+            - SCRUBBER_PH
+            - NOX_PPM
+            - RECTIFIER_AMPS
+            - RECTIFIER_VOLTS
+          description: Type of physical process sensor measurement
+          example: "FURNACE_TEMP_C"
+        value:
+          type: string
+          format: decimal
+          description: Numeric sensor reading mapped to Java BigDecimal
+          example: "1085.4"
+        unit:
+          type: string
+          description: Engineering unit corresponding to the sensor reading
+          example: "CELSIUS"
+        timestamp:
+          type: string
+          format: date-time
+          description: ISO-8601 UTC timestamp when the sensor captured the measurement
+          example: "2026-12-19T18:10:00Z"
+
+    PlantMassBalanceReport:
+      type: object
+      required:
+        - periodStart
+        - periodEnd
+        - totalIntakeFineAuGrams
+        - totalWorkInProgressAuGrams
+        - totalBullionProducedAuGrams
+        - netUnaccountedVarianceGrams
+      properties:
+        periodStart:
+          type: string
+          format: date-time
+          description: Start timestamp of the reporting window (ISO-8601 UTC)
+          example: "2026-12-01T00:00:00Z"
+        periodEnd:
+          type: string
+          format: date-time
+          description: End timestamp of the reporting window (ISO-8601 UTC)
+          example: "2026-12-19T18:10:00Z"
+        totalIntakeFineAuGrams:
+          type: string
+          format: decimal
+          description: Total fine gold (Au) received and assayed during the reporting period
+          example: "145280.4500"
+        totalWorkInProgressAuGrams:
+          type: string
+          format: decimal
+          description: Total fine gold (Au) currently held inside active reactors, electrolytic cells, or pending secondary slag recovery
+          example: "32410.1250"
+        totalBullionProducedAuGrams:
+          type: string
+          format: decimal
+          description: Total verified fine gold (Au) cast into finished bullion bars during the period
+          example: "112865.8000"
+        netUnaccountedVarianceGrams:
+          type: string
+          format: decimal
+          description: Cumulative unaccounted gold difference across all closed batches in the reporting period
+          example: "-4.5250"
